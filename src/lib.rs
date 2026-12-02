@@ -33,7 +33,7 @@ pub use fortify::Fortify;
 pub use hooks::Hooks;
 pub use hooks::{LoginNext, LoginRequest, LoginStep};
 pub use login_rate_limiter::LoginRateLimiter;
-pub use middleware::RequirePassword;
+pub use middleware::{RequirePassword, ThrottleTwoFactorChallenge};
 pub use provider::{FortifyServiceProvider, pages, verification_pages};
 #[doc(hidden)]
 pub use state::State;

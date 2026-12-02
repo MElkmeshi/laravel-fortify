@@ -1,12 +1,13 @@
 mod common;
 
 use common::{create_user, current_code, find};
+use laravel::http::middleware::Throttle;
 use laravel::testing::prelude::*;
 use laravel_fortify::events::{
     RecoveryCodeReplaced, TwoFactorAuthenticationChallenged, TwoFactorAuthenticationDisabled,
     TwoFactorAuthenticationEnabled,
 };
-use laravel_fortify::{Feature, FortifyConfig, TwoFactorAuthenticatable, TwoFactorOptions};
+use laravel_fortify::{Feature, FortifyConfig, ThrottleTwoFactorChallenge, TwoFactorAuthenticatable, TwoFactorOptions};
 
 #[laravel::test(app = common::create)]
 async fn two_factor_authentication_can_be_enabled_and_disabled(app: Application) -> laravel::Result<()> {
@@ -118,6 +119,86 @@ async fn users_with_two_factor_are_challenged(app: Application) -> laravel::Resu
         .form([("code", current_code(&user).await?)])
         .await;
     response.assert_redirect_to("/home").assert_authenticated_as(&user);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_challenge_is_throttled_for_each_challenged_user(app: Application) -> laravel::Result<()> {
+    let mut user = create_user("taylor@laravel.com").await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
+
+    let login = app
+        .post("/login")
+        .json(serde_json::json!({ "email": "taylor@laravel.com", "password": "secret" }))
+        .await;
+
+    for _ in 0..ThrottleTwoFactorChallenge::PER_MINUTE {
+        app.post("/two-factor-challenge")
+            .with_cookies_from(&login)
+            .json(serde_json::json!({ "code": "000000" }))
+            .await
+            .assert_status(422);
+    }
+
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&login)
+        .json(serde_json::json!({ "code": current_code(&user).await? }))
+        .await
+        .assert_status(429)
+        .assert_guest();
+
+    let new_session = app
+        .post("/login")
+        .json(serde_json::json!({ "email": "taylor@laravel.com", "password": "secret" }))
+        .await;
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&new_session)
+        .json(serde_json::json!({ "code": current_code(&user).await? }))
+        .await
+        .assert_status(429);
+
+    let mut other = create_user("abigail@laravel.com").await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut other, false).await?;
+    let other_login = app
+        .post("/login")
+        .json(serde_json::json!({ "email": "abigail@laravel.com", "password": "secret" }))
+        .await;
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&other_login)
+        .json(serde_json::json!({ "code": current_code(&other).await? }))
+        .await
+        .assert_no_content()
+        .assert_authenticated_as(&other);
+
+    Ok(())
+}
+
+fn named_two_factor_limiter() -> Application {
+    common::configure_with(common::provider().limiter("two-factor", |_| Throttle::per_minute(2).by("everyone")))
+        .with_config(|config, _| {
+            config.section_mut::<FortifyConfig>().limiters.two_factor = Some("two-factor".to_owned());
+        })
+        .create()
+}
+
+#[laravel::test(app = named_two_factor_limiter)]
+async fn a_configured_limiter_replaces_the_default_throttle(app: Application) -> laravel::Result<()> {
+    let mut user = create_user("taylor@laravel.com").await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
+
+    let login = app
+        .post("/login")
+        .json(serde_json::json!({ "email": "taylor@laravel.com", "password": "secret" }))
+        .await;
+
+    for expected in [422, 422, 429] {
+        app.post("/two-factor-challenge")
+            .with_cookies_from(&login)
+            .json(serde_json::json!({ "code": "000000" }))
+            .await
+            .assert_status(expected);
+    }
 
     Ok(())
 }

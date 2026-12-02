@@ -110,6 +110,8 @@ FortifyServiceProvider::<User>::new()
 
 A limiter may also be `"max,minutes"`, like `throttle:6,1` (the verification routes' default).
 
+Without a `two_factor` limiter, the two-factor challenge allows five attempts a minute for each challenged user (`ThrottleTwoFactorChallenge`), as the `two-factor` limiter in Fortify's published service provider does.
+
 ## Actions
 
 The four contracts are traits your application implements, as the published `app/Actions/Fortify` classes. They receive the request and validate it with Laravel's validation, which redirects a browser back with errors or gives a JSON client a `422`:

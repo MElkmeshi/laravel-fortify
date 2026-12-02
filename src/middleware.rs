@@ -1,5 +1,6 @@
 //! The `password.confirm` middleware: Laravel's `RequirePassword`.
 
+use laravel::http::middleware::Throttle;
 use laravel::http::{IntoResponse, Json, Middleware, Next, Redirect, Request, Response, StatusCode};
 use serde_json::json;
 
@@ -41,5 +42,38 @@ impl Middleware for RequirePassword {
         }
 
         Ok(Redirect::to(laravel::url::route(crate::http::confirmable_password::show, ())?).into_response())
+    }
+}
+
+/// Throttles the two-factor challenge when [`Limiters::two_factor`](crate::Limiters::two_factor)
+/// names no limiter: five attempts a minute for each challenged user, as the `two-factor` limiter
+/// in Fortify's published service provider does. Without it, anyone who knows a user's password
+/// could guess their one-time codes as fast as the server answers.
+///
+/// A request without a challenged user is counted by its IP address.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThrottleTwoFactorChallenge;
+
+impl ThrottleTwoFactorChallenge {
+    /// The attempts each challenged user gets a minute.
+    pub const PER_MINUTE: u32 = 5;
+}
+
+impl Middleware for ThrottleTwoFactorChallenge {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let challenged = request
+            .session()
+            .ok()
+            .and_then(|session| session.get::<serde_json::Value>("login.id"));
+        let key = match challenged {
+            Some(id) => format!("login.id:{id}"),
+            None => format!("ip:{}", request.ip()),
+        };
+
+        Throttle::per_minute(Self::PER_MINUTE)
+            .bucket("fortify.two-factor")
+            .by(key)
+            .handle(request, next)
+            .await
     }
 }

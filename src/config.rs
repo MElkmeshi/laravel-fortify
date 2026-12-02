@@ -106,7 +106,9 @@ pub struct Limiters {
     /// The login route's limiter: `fortify.limiters.login`. Without one, the login pipeline
     /// throttles failed attempts itself with [`LoginRateLimiter`](crate::LoginRateLimiter).
     pub login: Option<String>,
-    /// The two-factor challenge route's limiter: `fortify.limiters.two-factor`.
+    /// The two-factor challenge route's limiter: `fortify.limiters.two-factor`. Without one, the
+    /// challenge allows five attempts a minute for each challenged user, with
+    /// [`ThrottleTwoFactorChallenge`](crate::ThrottleTwoFactorChallenge).
     pub two_factor: Option<String>,
     /// The passkey routes' limiter: `fortify.limiters.passkeys`.
     pub passkeys: Option<String>,

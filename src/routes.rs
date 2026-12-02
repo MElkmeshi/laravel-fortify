@@ -18,7 +18,7 @@ use crate::http::{
     two_factor_authenticated_session, two_factor_authentication, two_factor_qr_code, two_factor_secret_key,
     verification,
 };
-use crate::middleware::RequirePassword;
+use crate::middleware::{RequirePassword, ThrottleTwoFactorChallenge};
 use crate::state::LimiterUsing;
 use crate::two_factor::TwoFactorAuthenticatable;
 
@@ -240,7 +240,10 @@ pub(crate) fn register<U>(
                 two_factor_authenticated_session::store::<U>,
             )
             .middleware(RedirectIfAuthenticated)
-            .middleware(setup.throttle_or_empty(config.limiters.two_factor.as_ref()));
+            .middleware(match config.limiters.two_factor.as_ref() {
+                Some(limiter) => setup.throttle_or_empty(Some(limiter)),
+                None => MiddlewareGroup::new().with(ThrottleTwoFactorChallenge),
+            });
 
         let middleware = if Features::option_enabled_in(config, Features::TWO_FACTOR_AUTHENTICATION, "confirmPassword")
         {
