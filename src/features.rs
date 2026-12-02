@@ -17,9 +17,9 @@ pub enum Feature {
     UpdatePasswords,
     /// Users can enable two-factor authentication: `Features::twoFactorAuthentication($options)`.
     TwoFactorAuthentication(TwoFactorOptions),
-    /// Users can log in with passkeys: `Features::passkeys($options)`. Passkeys need the
-    /// `laravel/passkeys` package, which this crate doesn't include yet, so enabling the feature
-    /// registers no routes.
+    /// Users can log in with passkeys: `Features::passkeys($options)`. The passkey routes need
+    /// `FortifyServiceProvider::passkeys` too, with the user type's passkeys provider; without it
+    /// the feature registers nothing.
     Passkeys(PasskeyOptions),
 }
 
@@ -174,6 +174,15 @@ impl Features {
     /// [`option_enabled`](Self::option_enabled) for `config`.
     pub fn option_enabled_in(config: &FortifyConfig, feature: &str, option: &str) -> bool {
         Self::find(config, feature).is_some_and(|enabled| enabled.option(option))
+    }
+
+    /// Whether passkey management needs a recent password confirmation:
+    /// `config('fortify-options.passkeys.confirmPassword', true)`.
+    pub(crate) fn passkeys_confirm_password(config: &FortifyConfig) -> bool {
+        match Self::find(config, Self::PASSKEYS) {
+            Some(Feature::Passkeys(options)) => options.confirm_password.unwrap_or(true),
+            _ => true,
+        }
     }
 
     /// Whether any feature needs "profile" management: `Features::hasProfileFeatures()`.

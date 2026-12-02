@@ -15,7 +15,8 @@
 - [Password update and confirmation](#password-update-and-confirmation)
 - [Responses](#responses)
 - [Events](#events)
-- [Not yet ported (planned for 0.2)](#not-yet-ported-planned-for-02)
+- [Passkeys](#passkeys)
+- [Installing the scaffolding](#installing-the-scaffolding)
 - [Differences from Fortify](#differences-from-fortify)
 
 ## Installation
@@ -200,13 +201,29 @@ FortifyServiceProvider::<User>::new()
 
 Run this crate's tests with `cargo test` (SQLite, in memory).
 
-## Not yet ported (planned for 0.2)
+## Passkeys
 
-- **Passkeys.** Fortify 1.44.0's passkey routes, `PasskeyAuthenticatable` and `Contracts\PasskeyUser` come from the separate `laravel/passkeys` package. `Feature::Passkeys`, its options and `fortify.passkeys` / `limiters.passkeys` / `paths.passkey` exist for configuration parity but register nothing until `laravel-passkeys` exists.
-- **`InteractsWithTwoFactorState`** (the Livewire/Jetstream helper that disables unconfirmed two-factor setups).
-- **`Laravel\Fortify\Rules\Password`** (deprecated in favour of Laravel's `password` rule, which Laravel Rust has).
-- **`fortify:install`** and the published stubs (the action examples above replace them).
-- **`fortify.pipelines.login`** as a config value (use `authenticate_through`).
+Fortify 1.44 integrates `laravel/passkeys`, which is [`laravel-passkey`](https://crates.io/crates/laravel-passkey) here. Your user implements `PasskeyAuthenticatable` (PHP's `use PasskeyAuthenticatable`), and you hand Fortify the passkeys provider, where `authorize_login_using` goes:
+
+```rust
+use laravel_fortify::{FortifyServiceProvider, PasskeyAuthenticatable, PasskeysServiceProvider};
+
+impl PasskeyAuthenticatable for User {}
+
+FortifyServiceProvider::<User>::new()
+    .passkeys(PasskeysServiceProvider::new())
+```
+
+With `Feature::Passkeys` on (it is by default), Fortify registers the passkey routes under its prefix, `fortify.paths.passkey`, `fortify.limiters.passkeys` and the auth middleware, with `RequirePassword` on the management routes unless `PasskeyOptions { confirm_password: Some(false) }`. It configures the passkeys package from `fortify.passkeys`, `fortify.guard`, the login redirect and the passkeys limiter, and registers its `passkeys` migration.
+
+## Installing the scaffolding
+
+`fortify:install` writes the published actions (`src/actions/fortify`: `CreateNewUser`, `ResetUserPassword`, `UpdateUserPassword`, `UpdateUserProfileInformation`, `password_rules`) and provider (`src/providers/fortify.rs`, with the `login`, `two-factor` and `passkeys` rate limiters), skips files that exist, and adds the provider to `src/app.rs`. They're written for the `User` model of the authentication guide (`crate::models::User`).
+
+## Other helpers
+
+- `laravel_fortify::rules::Password` is `Laravel\Fortify\Rules\Password` (`length`, `require_uppercase`, `require_numeric`, `require_special_character`, `with_message`), deprecated in PHP in favour of Laravel's `password` rule.
+- `ensure_two_factor_state_is_valid(&request, &mut user)` is `InteractsWithTwoFactorState::ensureStateIsValid()`, for pages that enable two-factor authentication.
 
 ## Differences from Fortify
 
@@ -221,6 +238,9 @@ Run this crate's tests with `cargo test` (SQLite, in memory).
 - **`Failed` event** after a wrong password carries `user: None` (Laravel Rust's guard doesn't say whether the user existed). `Lockout` holds the username and IP instead of the request.
 - **`password.confirm`** is `laravel_fortify::RequirePassword`, since Laravel Rust has no such middleware. Messages are Laravel's English strings (no localization).
 - **QR SVG** has the same size and colours as bacon-qr-code's, but not byte-identical markup.
+- **Passkeys** need `FortifyServiceProvider::passkeys(..)`, since the user type must implement `PasskeyAuthenticatable`; without it, `Feature::Passkeys` registers nothing. Fortify copies `fortify.passkeys` into laravel-passkey's `PasskeysConfig` when providers load their configuration, before `with_config` runs: change passkey settings on `laravel_passkey::PasskeysConfig` there (the boot fails when `fortify.passkeys` was changed afterwards, instead of silently using the old values).
+- **`fortify:install`** writes Rust files instead of publishing PHP classes and `config/fortify.php` (the configuration is `FortifyConfig`). Declare `mod actions;` and `mod providers;` yourself. The published `UpdateUserProfileInformation` clears `email_verified_at` when the email changes, but can't send the verification email from the action as PHP's does (a Laravel Rust action gets the request, which can't build `EmailVerification`); the user asks for a link at `/email/verification-notification`.
+- **`fortify.pipelines.login`** holds PHP class names; set the login pipeline with `authenticate_through` instead.
 
 ## License
 

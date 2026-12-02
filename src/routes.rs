@@ -57,13 +57,13 @@ impl RouteSetup {
         }))
     }
 
-    fn throttle_or_empty(&self, limiter: Option<&String>) -> MiddlewareGroup {
+    pub(crate) fn throttle_or_empty(&self, limiter: Option<&String>) -> MiddlewareGroup {
         limiter
             .and_then(|limiter| self.throttle(limiter).ok())
             .unwrap_or_default()
     }
 
-    fn path(&self, custom: Option<&String>, default: &str) -> String {
+    pub(crate) fn path(&self, custom: Option<&String>, default: &str) -> String {
         custom.cloned().unwrap_or_else(|| default.to_owned())
     }
 }
@@ -91,6 +91,7 @@ pub(crate) fn register<U>(
     route: &mut Router,
     setup: &RouteSetup,
     verification_routes: Option<fn(&mut Router, &RouteSetup)>,
+    passkey_routes: Option<fn(&mut Router, &RouteSetup)>,
 ) where
     U: TwoFactorAuthenticatable,
     for<'a> &'a U: Into<Address>,
@@ -291,6 +292,13 @@ pub(crate) fn register<U>(
                 recovery_code::store::<U>,
             )
             .middleware(middleware);
+    }
+
+    // Passkeys...
+    if Features::enabled_in(config, Features::PASSKEYS)
+        && let Some(passkey_routes) = passkey_routes
+    {
+        passkey_routes(route, setup);
     }
 }
 

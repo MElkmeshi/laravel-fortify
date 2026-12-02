@@ -1,6 +1,6 @@
 [package]
 name = "laravel-fortify"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -9,7 +9,7 @@ repository = "https://github.com/rivervo/laravel-fortify"
 readme = "README.md"
 keywords = ["laravel", "fortify", "authentication", "two-factor", "totp"]
 categories = ["web-programming", "authentication"]
-include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE.md", "rustfmt.toml"]
+include = ["src/**", "stubs/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE.md", "rustfmt.toml"]
 
 [features]
 ## Enables Laravel's SQLite driver. Applications usually enable their driver on `laravel-rust`
@@ -23,6 +23,7 @@ mysql = ["laravel-rust/database-mysql"]
 [dependencies]
 laravel-rust = { version = "0.1.4", default-features = false, features = ["database"] }
 hex = "0.4"
+laravel-passkey = "0.1"
 md-5 = "0.10"
 qrcode = { version = "0.14", default-features = false }
 serde = { version = "1", features = ["derive"] }

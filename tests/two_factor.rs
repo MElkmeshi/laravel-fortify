@@ -258,3 +258,64 @@ async fn two_factor_must_be_confirmed_when_configured(app: Application) -> larav
 
     Ok(())
 }
+
+fn confirming_with_state_route() -> Application {
+    common::configure()
+        .with_config(|config, _| {
+            config.section_mut::<FortifyConfig>().features = vec![
+                Feature::EmailVerification,
+                Feature::TwoFactorAuthentication(TwoFactorOptions::new().confirm(true)),
+            ];
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route
+                    .get(
+                        "/two-factor-state",
+                        async |user: Authenticated<common::User>, request: Request| {
+                            let mut user: common::User = (*user).clone();
+                            laravel_fortify::ensure_two_factor_state_is_valid(&request, &mut user).await?;
+                            laravel::Result::<&str>::Ok(if user.two_factor_secret().is_some() {
+                                "kept"
+                            } else {
+                                "disabled"
+                            })
+                        },
+                    )
+                    .middleware(laravel::auth::Authenticate);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = confirming_with_state_route)]
+async fn an_unconfirmed_setup_is_disabled_when_the_user_comes_back(app: Application) -> laravel::Result<()> {
+    let mut user = create_user("taylor@laravel.com").await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
+    let user = find(user.id).await?;
+
+    // The setup began earlier and the user didn't confirm it: it is disabled...
+    app.get("/two-factor-state")
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "two_factor_empty_at": 1, "two_factor_confirming_at": 1 }))
+        .await
+        .assert_ok()
+        .assert_see("disabled");
+    assert!(find(user.id).await?.two_factor_secret().is_none());
+
+    // ...but a failed confirmation (the old `code` input) keeps it.
+    let mut user = find(user.id).await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
+    let user = find(user.id).await?;
+    app.get("/two-factor-state")
+        .acting_as(&user)
+        .with_session(serde_json::json!({
+            "two_factor_empty_at": 1,
+            "two_factor_confirming_at": 1,
+            "_old_input": { "code": "123456" },
+        }))
+        .await
+        .assert_ok()
+        .assert_see("kept");
+    Ok(())
+}

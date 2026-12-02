@@ -6,6 +6,7 @@
 pub mod actions;
 mod broker;
 mod config;
+mod console;
 pub mod contracts;
 mod errors;
 pub mod events;
@@ -16,11 +17,17 @@ pub mod http;
 pub mod input;
 mod login_rate_limiter;
 mod middleware;
+mod passkeys;
+/// `Laravel\Fortify\PasskeyAuthenticatable` and the passkeys provider, from laravel-passkey.
+pub use laravel_passkey::{PasskeyAuthenticatable, PasskeysServiceProvider};
 mod provider;
 mod routes;
+pub mod rules;
 mod state;
 mod store;
 mod two_factor;
+mod two_factor_state;
+pub use two_factor_state::ensure_two_factor_state_is_valid;
 
 pub use config::{
     FortifyConfig, Limiters, PasskeyPaths, PasskeysConfig, PasswordPaths, Paths, Redirects, TwoFactorPaths, UpdatePath,

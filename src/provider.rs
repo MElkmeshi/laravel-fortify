@@ -54,6 +54,7 @@ pub struct FortifyServiceProvider<U: TwoFactorAuthenticatable> {
     registers_migrations: bool,
     middleware: MiddlewareGroup,
     auth_middleware: MiddlewareGroup,
+    passkeys: Option<crate::passkeys::PasskeySetup>,
     user: PhantomData<fn() -> U>,
 }
 
@@ -94,6 +95,7 @@ where
             registers_migrations: true,
             middleware: MiddlewareGroup::new(),
             auth_middleware: MiddlewareGroup::new().with(laravel::auth::Authenticate),
+            passkeys: None,
             user: PhantomData,
         }
     }
@@ -418,6 +420,24 @@ where
         self
     }
 
+    /// Turns on passkeys for the user type, with its passkeys provider (where
+    /// `authorize_login_using` goes): Fortify's integration of `laravel/passkeys`. Fortify
+    /// registers the passkey routes when [`Feature::Passkeys`](crate::Feature::Passkeys) is on,
+    /// the passkeys migration and services, and configures the passkeys package from
+    /// `fortify.passkeys`, `fortify.guard`, the login redirect and `fortify.limiters.passkeys`.
+    ///
+    /// ```ignore
+    /// FortifyServiceProvider::<User>::new().passkeys(laravel_passkey::PasskeysServiceProvider::new())
+    /// ```
+    #[must_use]
+    pub fn passkeys(mut self, passkeys: laravel_passkey::PasskeysServiceProvider<U>) -> Self
+    where
+        U: laravel_passkey::PasskeyAuthenticatable,
+    {
+        self.passkeys = Some(crate::passkeys::PasskeySetup::new(passkeys));
+        self
+    }
+
     /// Doesn't register Fortify's routes: `Fortify::ignoreRoutes()`.
     #[must_use]
     pub const fn ignore_routes(mut self) -> Self {
@@ -457,11 +477,17 @@ where
 {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
+        if let Some(passkeys) = &self.passkeys {
+            (passkeys.config)(config, env);
+        }
     }
 
     fn register(&self, app: &mut Registrar) {
         app.instance(self.state.clone());
         app.instance(self.hooks.clone());
+        if let Some(passkeys) = &self.passkeys {
+            (passkeys.register)(app);
+        }
 
         if self.registers_migrations {
             app.migrations().add(laravel::db::migrations!("database/migrations"));
@@ -479,6 +505,7 @@ where
         };
         let middleware = self.middleware.clone();
         let verification_routes = self.hooks.verification.map(|verification| verification.routes);
+        let passkey_routes = self.passkeys.as_ref().map(|passkeys| passkeys.routes);
 
         app.routing().web(move |route: &mut Router| {
             let prefix = format!("/{}", config.prefix.trim_matches('/'));
@@ -489,7 +516,7 @@ where
             if let Some(domain) = &config.domain {
                 group = group.domain(domain);
             }
-            group.group(|route| routes::register::<U>(route, &setup, verification_routes));
+            group.group(|route| routes::register::<U>(route, &setup, verification_routes, passkey_routes));
         });
     }
 
@@ -523,15 +550,30 @@ where
             ));
         }
 
+        if Features::enabled_in(&config, Features::PASSKEYS)
+            && self.passkeys.is_some()
+            && !crate::passkeys::in_sync(app.config())
+        {
+            return Err(crate::errors::fail(
+                "fortify.passkeys was changed after Fortify configured the passkeys package: change \
+                 `laravel_passkey::PasskeysConfig` in `with_config` instead (the same fields)",
+            ));
+        }
+
         let setup = RouteSetup {
             config: config.clone(),
             auth: self.auth_middleware.clone(),
             limiters: self.state.limiters.clone(),
         };
         let limiters = &config.limiters;
-        for limiter in [&limiters.login, &limiters.two_factor, &limiters.verification]
-            .into_iter()
-            .flatten()
+        for limiter in [
+            &limiters.login,
+            &limiters.two_factor,
+            &limiters.verification,
+            &limiters.passkeys,
+        ]
+        .into_iter()
+        .flatten()
         {
             setup.throttle(limiter)?;
         }
