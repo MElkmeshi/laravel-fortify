@@ -266,7 +266,10 @@ impl contracts::TwoFactorAuthenticationProvider for TwoFactorAuthenticationProvi
                 return Ok(false);
             };
 
-            let remembered = if old.is_none() { timestamp } else { counter };
+            // Google2FA returns `true` without an old step and Fortify then remembers the current
+            // step, but a code of the next step (inside the window) would then pass again; the
+            // later of the two keeps it from being replayed.
+            let remembered = if old.is_none() { timestamp.max(counter) } else { counter };
             laravel::cache::put(&key, remembered, Duration::from_secs(window.max(1) * 60)).await?;
 
             Ok(true)

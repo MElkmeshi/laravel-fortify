@@ -4,6 +4,11 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.2.2 — 2026-12-02
+
+- Security: the two-factor challenge (`POST /two-factor-challenge`) had no rate limit unless `fortify.limiters.two_factor` named one, and `fortify:install` registers the `two-factor` limiter without setting that entry, so codes could be guessed without limit once the password was known. Without a configured limiter the challenge now allows five attempts a minute for the user being challenged, the limit of the `two-factor` limiter in Fortify's published service provider. A configured limiter is used as before.
+- Security: a valid code from the next 30-second step could be accepted twice within the window. The default two-factor provider now remembers the later of the current step and the code's step.
+
 ## 0.2.1 — 2026-12-02
 
 - Security: with a user model that doesn't declare the `two_factor_secret`, `two_factor_recovery_codes`, and `two_factor_confirmed_at` fields, enabling two-factor authentication answered `200` and stored a secret, but Fortify read no secret back: the QR code was `[]` and the login never asked for a code. The provider now refuses to boot when two-factor authentication is enabled and the model lacks those fields, and the two-factor actions and the login's two-factor step fail instead of skipping the check. The README no longer says the fields are optional.

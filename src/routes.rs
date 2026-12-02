@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use laravel::auth::{MustVerifyEmail, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
@@ -84,6 +85,27 @@ impl Middleware for NamedLimiter {
 
         throttle.handle(request, next).await
     }
+}
+
+/// The two-factor challenge's throttle when `fortify.limiters.two-factor` names none: five attempts
+/// a minute for the user being challenged, the `two-factor` limiter of Fortify's published service
+/// provider. Without it, nothing would stop guessing codes once the password is known.
+fn default_two_factor_throttle() -> MiddlewareGroup {
+    let using: LimiterUsing = Arc::new(|request| {
+        let id = request
+            .session()
+            .ok()
+            .and_then(|session| session.get::<serde_json::Value>("login.id"))
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+
+        Throttle::per_minute(5).by(id)
+    });
+
+    MiddlewareGroup::new().with(NamedLimiter {
+        name: "two-factor".to_owned(),
+        using,
+    })
 }
 
 /// Registers Fortify's routes in `route`, as `routes/routes.php` does.
@@ -241,7 +263,10 @@ pub(crate) fn register<U>(
                 two_factor_authenticated_session::store::<U>,
             )
             .middleware(RedirectIfAuthenticated)
-            .middleware(setup.throttle_or_empty(config.limiters.two_factor.as_ref()));
+            .middleware(match &config.limiters.two_factor {
+                Some(limiter) => setup.throttle_or_empty(Some(limiter)),
+                None => default_two_factor_throttle(),
+            });
 
         let middleware = if Features::option_enabled_in(config, Features::TWO_FACTOR_AUTHENTICATION, "confirmPassword")
         {

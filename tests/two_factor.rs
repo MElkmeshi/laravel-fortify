@@ -319,3 +319,49 @@ async fn an_unconfirmed_setup_is_disabled_when_the_user_comes_back(app: Applicat
         .assert_see("kept");
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn the_challenge_is_throttled_without_a_two_factor_limiter(app: Application) -> laravel::Result<()> {
+    let mut user = create_user("taylor@laravel.com").await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
+
+    let login = app
+        .post("/login")
+        .json(serde_json::json!({ "email": "taylor@laravel.com", "password": "secret" }))
+        .await;
+    login.assert_ok().assert_json_path("two_factor", true);
+
+    for _ in 0..5 {
+        app.post("/two-factor-challenge")
+            .with_cookies_from(&login)
+            .json(serde_json::json!({ "code": "000000" }))
+            .await
+            .assert_status(422);
+    }
+
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&login)
+        .json(serde_json::json!({ "code": current_code(&user).await? }))
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_code_of_the_next_step_works_once(_app: Application) -> laravel::Result<()> {
+    use laravel_fortify::contracts::TwoFactorAuthenticationProvider as _;
+
+    let secret = laravel_fortify::TwoFactorAuthenticationProvider::new().generate_secret_key(16);
+    let next = laravel_fortify::TwoFactorAuthenticationProvider::code_at(
+        &secret,
+        laravel_fortify::TwoFactorAuthenticationProvider::timestamp() + 1,
+    )
+    .expect("a code");
+    let provider = laravel_fortify::TwoFactorAuthenticationProvider::new();
+
+    assert!(provider.verify(&secret, &next).await?);
+    assert!(!provider.verify(&secret, &next).await?);
+
+    Ok(())
+}

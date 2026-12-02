@@ -159,7 +159,7 @@ Set `views = false` for an SPA: the `GET` view routes aren't registered and your
 | `POST` | `/login` | `http::authenticated_session::store::<User>` |
 | `POST` | `/logout` | `http::authenticated_session::destroy::<User>` |
 
-Customize the login with `authenticate_using(|request| ..)` (`Fortify::authenticateUsing`) or a whole pipeline with `authenticate_through(|request| vec![..])` (`Fortify::authenticateThrough`), built from `actions::{EnsureLoginIsNotThrottled, CanonicalizeUsername, RedirectIfTwoFactorAuthenticatable, AttemptToAuthenticate, PrepareAuthenticatedSession}` or your own `LoginStep`. `redirect_user_for_two_factor_authentication_using(step)` replaces the two-factor pipe. Without a `login` limiter, failed logins are throttled per username and IP (5 a minute) with a `429` lockout response.
+Customize the login with `authenticate_using(|request| ..)` (`Fortify::authenticateUsing`) or a whole pipeline with `authenticate_through(|request| vec![..])` (`Fortify::authenticateThrough`), built from `actions::{EnsureLoginIsNotThrottled, CanonicalizeUsername, RedirectIfTwoFactorAuthenticatable, AttemptToAuthenticate, PrepareAuthenticatedSession}` or your own `LoginStep`. `redirect_user_for_two_factor_authentication_using(step)` replaces the two-factor pipe. Without a `login` limiter, failed logins are throttled per username and IP (5 a minute) with a `429` lockout response. Without a `two_factor` limiter, the two-factor challenge allows 5 attempts a minute for the user being challenged (the session's `login.id`), as the `two-factor` limiter of the published provider does; PHP leaves it unthrottled when `fortify.limiters.two-factor` is unset.
 
 ## Two-factor authentication
 
