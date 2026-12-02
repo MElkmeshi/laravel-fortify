@@ -1,0 +1,227 @@
+# Laravel Fortify for Laravel Rust
+
+`laravel-fortify` is a port of [Laravel Fortify](https://github.com/laravel/fortify) to [Laravel Rust](https://crates.io/crates/laravel-rust). Fortify is a frontend agnostic authentication backend: it registers the routes and handlers for login, registration, password reset, email verification, password update and confirmation, and two-factor authentication, while your application supplies the views (or none, for a single-page application).
+
+> [!NOTE]
+> This is a community port maintained by [Rivervo](https://github.com/rivervo). It is not an official Laravel package. It follows Fortify **1.44.0**: the same routes and paths, the same `users` two-factor columns, the same configuration, JSON and redirect responses, and events, with Rust naming.
+
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Actions](#actions)
+- [Views and headless mode](#views-and-headless-mode)
+- [Authentication](#authentication)
+- [Two-factor authentication](#two-factor-authentication)
+- [Registration, password reset, and email verification](#registration-password-reset-and-email-verification)
+- [Password update and confirmation](#password-update-and-confirmation)
+- [Responses](#responses)
+- [Events](#events)
+- [Not yet ported (planned for 0.2)](#not-yet-ported-planned-for-02)
+- [Differences from Fortify](#differences-from-fortify)
+
+## Installation
+
+```shell
+cargo add laravel-fortify
+```
+
+Your `User` model implements `TwoFactorAuthenticatable` (PHP's `use TwoFactorAuthenticatable`) and converts into a mail `Address` (PHP's `Notifiable`), which password reset and verification emails need:
+
+```rust
+use laravel::mail::Address;
+use laravel_fortify::TwoFactorAuthenticatable;
+
+impl TwoFactorAuthenticatable for User {}
+
+impl From<&User> for Address {
+    fn from(user: &User) -> Self {
+        Address::new(&user.email).with_name(&user.name)
+    }
+}
+```
+
+The trait reads `two_factor_secret`, `two_factor_recovery_codes`, and `two_factor_confirmed_at` by column name, so the model may declare them (`Option<String>`, `Option<String>`, `Option<Timestamp>`) or not.
+
+Register the provider in `src/app.rs`, with your [actions](#actions) and views, and mark Fortify's pages for Laravel's authentication (so `Authenticate` sends guests to Fortify's login page and reset emails link to Fortify's reset page):
+
+```rust
+use laravel::model;
+use laravel_fortify::FortifyServiceProvider;
+
+Application::configure()
+    .with_providers(|providers| {
+        providers.add(
+            FortifyServiceProvider::<User>::new()
+                .create_users_using(CreateNewUser)
+                .update_user_profile_information_using(UpdateUserProfileInformation)
+                .update_user_passwords_using(UpdateUserPassword)
+                .reset_user_passwords_using(ResetUserPassword)
+                .must_verify_email() // when `User` derives `MustVerifyEmail`
+                .view_prefix("auth."),
+        );
+    })
+    .with_auth(|auth, config| {
+        auth.session::<model::Users<User>>();
+        laravel_fortify::pages::<User>(auth, config);
+        laravel_fortify::verification_pages::<User>(auth, config); // with `must_verify_email()`
+    })
+```
+
+The provider registers Fortify's migration, `2014_10_12_200000_add_two_factor_columns_to_users_table`, which adds the three nullable two-factor columns after `password`:
+
+```shell
+laravel migrate
+```
+
+Use `.ignore_migrations()` to add the columns yourself, and `.ignore_routes()` for `Fortify::ignoreRoutes()`.
+
+## Configuration
+
+`FortifyConfig` is `config/fortify.php`, with the package's defaults (every feature on, views on, `home` = `/home`). Change it in `with_config`:
+
+```rust
+use laravel_fortify::{Feature, FortifyConfig, TwoFactorOptions};
+
+.with_config(|config, _| {
+    let fortify = config.section_mut::<FortifyConfig>();
+    fortify.lowercase_usernames = true;
+    fortify.limiters.login = Some("login".to_owned());
+    fortify.features = vec![
+        Feature::Registration,
+        Feature::ResetPasswords,
+        Feature::EmailVerification,
+        Feature::UpdateProfileInformation,
+        Feature::UpdatePasswords,
+        Feature::TwoFactorAuthentication(TwoFactorOptions::new().confirm(true).confirm_password(true)),
+    ];
+})
+```
+
+`username`, `email`, `home`, `prefix`, `domain`, `views`, `paths` (custom route paths), `redirects`, and `limiters` work as in PHP. `password_timeout` is Laravel's `auth.password_timeout` (`AUTH_PASSWORD_TIMEOUT`, 10800 seconds). `Features::enabled(Features::REGISTRATION)`, `Features::option_enabled(..)`, `Features::can_manage_two_factor_authentication()` and friends read it.
+
+Named limiters (`RateLimiter::for` in the published provider) are registered on the provider:
+
+```rust
+use laravel::http::middleware::Throttle;
+use laravel_fortify::LoginRateLimiter;
+
+FortifyServiceProvider::<User>::new()
+    .limiter("login", |request| Throttle::per_minute(5).by(LoginRateLimiter::throttle_key(request)))
+```
+
+A limiter may also be `"max,minutes"`, like `throttle:6,1` (the verification routes' default).
+
+## Actions
+
+The four contracts are traits your application implements, as the published `app/Actions/Fortify` classes. They receive the request and validate it with Laravel's validation, which redirects a browser back with errors or gives a JSON client a `422`:
+
+```rust
+use laravel::hash::Password;
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel_fortify::contracts::CreatesNewUsers;
+
+#[laravel::input]
+#[validate(anyone)]
+struct NewUser {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[validate(required, email, max_length(255), unique(User::email))]
+    email: String,
+    #[validate(required, password, confirmed)]
+    password: Password,
+}
+
+pub struct CreateNewUser;
+
+impl CreatesNewUsers<User> for CreateNewUser {
+    async fn create(&self, request: &Request) -> laravel::Result<User> {
+        let input: NewUser = request.validate().await?;
+
+        create!(User { name: &input.name, email: &input.email, password: &input.password }).await
+    }
+}
+```
+
+`UpdatesUserProfileInformation::update(&self, user, request)`, `UpdatesUserPasswords::update(&self, user, request)` and `ResetsUserPasswords::reset(&self, user, request)` follow the same pattern (`#[validate(form = "updatePassword")]` is `validateWithBag('updatePassword')`).
+
+## Views and headless mode
+
+Give each view a template name or a closure (`Fortify::loginView()` and friends): `login_view`, `register_view`, `request_password_reset_link_view`, `reset_password_view`, `verify_email_view`, `confirm_password_view`, `two_factor_challenge_view`, their `*_using(|request| ..)` closure variants (for Inertia), `view_prefix("auth.")` and `view_namespace("auth")`. Templates receive `request` with `path`, `url`, `full_url`, `query` and `route` (such as `request.route.token` and `request.query.email` on the reset page).
+
+Set `views = false` for an SPA: the `GET` view routes aren't registered and your frontend talks JSON to the other routes.
+
+## Authentication
+
+| Method | Path | Handler |
+| --- | --- | --- |
+| `GET` | `/login` | `http::authenticated_session::create` |
+| `POST` | `/login` | `http::authenticated_session::store::<User>` |
+| `POST` | `/logout` | `http::authenticated_session::destroy::<User>` |
+
+Customize the login with `authenticate_using(|request| ..)` (`Fortify::authenticateUsing`) or a whole pipeline with `authenticate_through(|request| vec![..])` (`Fortify::authenticateThrough`), built from `actions::{EnsureLoginIsNotThrottled, CanonicalizeUsername, RedirectIfTwoFactorAuthenticatable, AttemptToAuthenticate, PrepareAuthenticatedSession}` or your own `LoginStep`. `redirect_user_for_two_factor_authentication_using(step)` replaces the two-factor pipe. Without a `login` limiter, failed logins are throttled per username and IP (5 a minute) with a `429` lockout response.
+
+## Two-factor authentication
+
+| Method | Path | Handler |
+| --- | --- | --- |
+| `GET`/`POST` | `/two-factor-challenge` | `two_factor_authenticated_session::{create, store::<User>}` |
+| `POST`/`DELETE` | `/user/two-factor-authentication` | `two_factor_authentication::{store, destroy}::<User>` |
+| `POST` | `/user/confirmed-two-factor-authentication` | `confirmed_two_factor_authentication::store::<User>` |
+| `GET` | `/user/two-factor-qr-code` | `two_factor_qr_code::show::<User>` |
+| `GET` | `/user/two-factor-secret-key` | `two_factor_secret_key::show::<User>` |
+| `GET`/`POST` | `/user/two-factor-recovery-codes` | `recovery_code::{index, store}::<User>` |
+
+Codes are RFC 6238 TOTP (SHA-1, 6 digits, 30 seconds, `window` 1, 16-character secrets), computed with the [`totp-rs`](https://crates.io/crates/totp-rs) crate; each accepted code is remembered in the cache so it works once. The QR code is a 192-pixel SVG built from the [`qrcode`](https://crates.io/crates/qrcode) crate's matrix. The secret and recovery codes are encrypted (as PHP-serialized strings, so the columns are readable by a PHP Fortify app with the same `APP_KEY`). `confirmPassword` puts `RequirePassword` (Laravel's `password.confirm`) on the management routes.
+
+`TwoFactorAuthenticatable` offers `has_enabled_two_factor_authentication`, `recovery_codes`, `replace_recovery_code`, `two_factor_qr_code_svg` and `two_factor_qr_code_url`; `actions::{enable_two_factor_authentication, confirm_two_factor_authentication, disable_two_factor_authentication, generate_new_recovery_codes}` are the invokable action classes. Also: `generate_recovery_codes_using`, `encrypt_using`, `two_factor_authentication_provider`.
+
+## Registration, password reset, and email verification
+
+`GET`/`POST /register`, `GET`/`POST /forgot-password`, `GET /reset-password/{token}`, `POST /reset-password`, `GET /email/verify`, `GET /email/verify/{id}/{hash}` and `POST /email/verification-notification`, with the same guards, throttles and responses as Fortify. Reset and verification emails use Laravel Rust's `ResetPasswordEmail` and `VerificationEmail`; new users get a verification link, as Laravel's `Registered` listener sends one.
+
+## Password update and confirmation
+
+`PUT /user/profile-information`, `PUT /user/password`, `GET`/`POST /user/confirm-password` and `GET /user/confirmed-password-status`. `confirm_passwords_using(|user, password| ..)` is `Fortify::confirmPasswordsUsing`.
+
+## Responses
+
+Every response contract can be replaced, as binding your own class in PHP:
+
+```rust
+use laravel_fortify::ResponseKind;
+
+FortifyServiceProvider::<User>::new()
+    .respond_with(ResponseKind::Login, |request, _| Ok(Redirect::to("/dashboard").into_response()))
+```
+
+## Events
+
+`laravel_fortify::events`: `TwoFactorAuthenticationChallenged`, `…Confirmed`, `…Disabled`, `…Enabled`, `…Failed`, `ValidTwoFactorAuthenticationCodeProvided`, `RecoveryCodesGenerated`, `RecoveryCodeReplaced`, `PasswordUpdatedViaController`, plus Laravel's `Registered`, `PasswordReset`, `Verified`, `Failed` and `Lockout`, which Laravel Rust doesn't have. They're generic over the user: `Event<TwoFactorAuthenticationEnabled<User>>`.
+
+Run this crate's tests with `cargo test` (SQLite, in memory).
+
+## Not yet ported (planned for 0.2)
+
+- **Passkeys.** Fortify 1.44.0's passkey routes, `PasskeyAuthenticatable` and `Contracts\PasskeyUser` come from the separate `laravel/passkeys` package. `Feature::Passkeys`, its options and `fortify.passkeys` / `limiters.passkeys` / `paths.passkey` exist for configuration parity but register nothing until `laravel-passkeys` exists.
+- **`InteractsWithTwoFactorState`** (the Livewire/Jetstream helper that disables unconfirmed two-factor setups).
+- **`Laravel\Fortify\Rules\Password`** (deprecated in favour of Laravel's `password` rule, which Laravel Rust has).
+- **`fortify:install`** and the published stubs (the action examples above replace them).
+- **`fortify.pipelines.login`** as a config value (use `authenticate_through`).
+
+## Differences from Fortify
+
+- **User type.** The provider is generic over your user (`FortifyServiceProvider::<User>`), and handlers that need it take it as a type parameter. Routes are identified by handlers, not names (`route!(authenticated_session::store::<User>)` instead of `route('login.store')`).
+- **Callbacks** (`Fortify::authenticateUsing()`, `loginView()`, `createUsersUsing()`, …) are provider methods, per application, not statics.
+- **Pages.** Call `laravel_fortify::pages` (and `verification_pages`) in `with_auth`; Laravel Rust packages can't mark auth pages themselves.
+- **Email verification** needs `.must_verify_email()` (PHP: `User implements MustVerifyEmail`); the provider refuses to boot with the feature on but without it.
+- **Guard / broker.** Laravel Rust has one session guard and one password broker: `guard` must be `web`, `passwords` `users`, and `username` must be the model's login field (`#[auth(username)]`), checked at boot unless `authenticate_using` is set. `fortify.middleware` / `auth_middleware` are `.middleware(..)` / `.auth_middleware(..)` on the provider.
+- **Rate limiting** uses Laravel Rust's token bucket: after 5 failures a client regains one attempt every 12 seconds, not all at the end of the minute. A named limiter's name is its bucket.
+- **Password reset.** Reset tokens are Laravel Rust's (cache-stored); Fortify deletes the token after a reset or a password update. With `views = false`, reset links go to your page marked `#[laravel::auth::page(reset_password)]` and a throttled request reports "sent".
+- **Password update** logs the current session in again with the new hash, because Laravel Rust logs out sessions whose password changed.
+- **`Failed` event** after a wrong password carries `user: None` (Laravel Rust's guard doesn't say whether the user existed). `Lockout` holds the username and IP instead of the request.
+- **`password.confirm`** is `laravel_fortify::RequirePassword`, since Laravel Rust has no such middleware. Messages are Laravel's English strings (no localization).
+- **QR SVG** has the same size and colours as bacon-qr-code's, but not byte-identical markup.
+
+## License
+
+Laravel Fortify for Laravel Rust is open-sourced software licensed under the [MIT license](LICENSE.md). Laravel Fortify is © Taylor Otwell.
