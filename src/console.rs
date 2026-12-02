@@ -84,6 +84,7 @@ pub async fn install_command(console: &mut Console) -> laravel::Result<()> {
     } else {
         console.warn(format!("Add the Fortify provider in src/app.rs: `{PROVIDER}`"));
     }
+    console.info("With two-factor authentication enabled (the default), declare `two_factor_secret: Option<String>`, `two_factor_recovery_codes: Option<String>`, and `two_factor_confirmed_at: Option<Timestamp>` on your `User`.");
     console.info("Declare the modules if they're new: `mod actions;` with `pub mod fortify;` in src/actions/mod.rs, and `mod providers;` with `pub mod fortify;` in src/providers/mod.rs.");
     console.success("Fortify scaffolding installed successfully.");
     Ok(())

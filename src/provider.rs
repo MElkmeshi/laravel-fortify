@@ -550,6 +550,10 @@ where
             ));
         }
 
+        if Features::enabled_in(&config, Features::TWO_FACTOR_AUTHENTICATION) {
+            crate::two_factor::ensure_two_factor_columns::<U>()?;
+        }
+
         if Features::enabled_in(&config, Features::PASSKEYS)
             && self.passkeys.is_some()
             && !crate::passkeys::in_sync(app.config())

@@ -31,11 +31,13 @@ use crate::store;
 /// ```
 ///
 /// The trait reads and writes the `two_factor_secret`, `two_factor_recovery_codes`, and
-/// `two_factor_confirmed_at` columns that Fortify's migration adds to `users`. The model doesn't
-/// need fields for them: the trait reads the model's columns by name when it has them, and writes
-/// them with an update by the model's key. Declare them as `Option<String>`, `Option<String>`, and
-/// `Option<Timestamp>` (and `#[serde(skip)]` the first two) to read them yourself. Like Fortify, the
-/// secret and the recovery codes stay encrypted in those columns.
+/// `two_factor_confirmed_at` columns that Fortify's migration adds to `users`. The model must
+/// declare them, as `Option<String>`, `Option<String>`, and `Option<Timestamp>` (and
+/// `#[serde(skip)]` the first two): the trait reads the model's fields, and writes the columns with
+/// an update by the model's key. Without the fields Fortify can't see a secret, so it refuses to
+/// boot when two-factor authentication is enabled, and the two-factor actions and the login's
+/// two-factor step fail, rather than report two-factor authentication as enabled without asking
+/// for codes. Like Fortify, the secret and the recovery codes stay encrypted in those columns.
 pub trait TwoFactorAuthenticatable: Model + laravel::auth::Authenticatable {
     /// The encrypted two-factor secret: the `two_factor_secret` attribute.
     fn two_factor_secret(&self) -> Option<String> {
@@ -311,6 +313,39 @@ pub(crate) fn qr_code_svg(url: &str) -> laravel::Result<String> {
          <g transform=\"scale({scale})\"><g transform=\"translate(0,0)\">\
          <path fill-rule=\"evenodd\" d=\"{path}\" fill=\"#2d3748\"/></g></g></svg>"
     ))
+}
+
+/// The columns that two-factor authentication reads from the user's model.
+pub(crate) const TWO_FACTOR_COLUMNS: [&str; 3] = [
+    "two_factor_secret",
+    "two_factor_recovery_codes",
+    "two_factor_confirmed_at",
+];
+
+/// Fails unless `M` declares the [`TWO_FACTOR_COLUMNS`]: without them the trait can't read the
+/// secret, so two-factor authentication would look disabled however often it's enabled.
+///
+/// # Errors
+///
+/// Fails, naming the missing fields, when the model doesn't declare them all.
+pub(crate) fn ensure_two_factor_columns<M: Model>() -> laravel::Result<()> {
+    let missing: Vec<&str> = TWO_FACTOR_COLUMNS
+        .into_iter()
+        .filter(|name| !M::META.columns.iter().any(|field| field.name == *name))
+        .collect();
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    Err(crate::errors::fail(format!(
+        "two-factor authentication needs `{}` to declare the `{}` field(s) (`two_factor_secret: \
+         Option<String>`, `two_factor_recovery_codes: Option<String>`, `two_factor_confirmed_at: \
+         Option<Timestamp>`): without them Fortify can't read the secret and never asks for a code. \
+         Declare them, or remove `Feature::TwoFactorAuthentication`",
+        std::any::type_name::<M>(),
+        missing.join("`, `"),
+    )))
 }
 
 /// The model's value of the column `name`, if the model has the column.

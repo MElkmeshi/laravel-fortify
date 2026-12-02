@@ -27,7 +27,7 @@ use crate::input;
 use crate::login_rate_limiter::LoginRateLimiter;
 use crate::state::{ResponseContext, ResponseKind, State};
 use crate::store;
-use crate::two_factor::{RecoveryCode, TwoFactorAuthenticatable};
+use crate::two_factor::{RecoveryCode, TwoFactorAuthenticatable, ensure_two_factor_columns};
 
 /// The message of a failed login: Laravel's `auth.failed`.
 pub const FAILED: &str = "These credentials do not match our records.";
@@ -147,6 +147,7 @@ impl<U: TwoFactorAuthenticatable> LoginStep<U> for RedirectIfTwoFactorAuthentica
         next: LoginNext<'a, U>,
     ) -> BoxFuture<'a, laravel::Result<Response>> {
         Box::pin(async move {
+            ensure_two_factor_columns::<U>()?;
             let user = validate_credentials(&request).await?;
             let has_secret = user.two_factor_secret().is_some();
 
@@ -270,6 +271,8 @@ pub async fn enable_two_factor_authentication<U: TwoFactorAuthenticatable>(
     user: &mut U,
     force: bool,
 ) -> laravel::Result<()> {
+    ensure_two_factor_columns::<U>()?;
+
     if user.two_factor_secret().is_some_and(|secret| !secret.is_empty()) && !force {
         return Ok(());
     }
@@ -303,6 +306,8 @@ pub async fn confirm_two_factor_authentication<U: TwoFactorAuthenticatable>(
     user: &mut U,
     code: Option<&str>,
 ) -> laravel::Result<()> {
+    ensure_two_factor_columns::<U>()?;
+
     let invalid = || -> laravel::Error {
         InvalidInput::new()
             .with("code", "The provided two factor authentication code was invalid.")
@@ -337,6 +342,8 @@ pub async fn confirm_two_factor_authentication<U: TwoFactorAuthenticatable>(
 ///
 /// Fails when the user can't be saved, or a listener fails.
 pub async fn disable_two_factor_authentication<U: TwoFactorAuthenticatable>(user: &mut U) -> laravel::Result<()> {
+    ensure_two_factor_columns::<U>()?;
+
     let confirmed = user.two_factor_confirmed();
     if user.two_factor_secret().is_none() && user.two_factor_recovery_codes().is_none() && !confirmed {
         return Ok(());
@@ -360,6 +367,8 @@ pub async fn disable_two_factor_authentication<U: TwoFactorAuthenticatable>(user
 ///
 /// Fails when the codes can't be encrypted or saved, or a listener fails.
 pub async fn generate_new_recovery_codes<U: TwoFactorAuthenticatable>(user: &mut U) -> laravel::Result<()> {
+    ensure_two_factor_columns::<U>()?;
+
     store::save(
         user,
         Values::new().set(

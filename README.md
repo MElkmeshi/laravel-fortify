@@ -40,7 +40,7 @@ impl From<&User> for Address {
 }
 ```
 
-The trait reads `two_factor_secret`, `two_factor_recovery_codes`, and `two_factor_confirmed_at` by column name, so the model may declare them (`Option<String>`, `Option<String>`, `Option<Timestamp>`) or not.
+With two-factor authentication enabled, the model must declare `two_factor_secret: Option<String>`, `two_factor_recovery_codes: Option<String>` (both `#[serde(skip)]`), and `two_factor_confirmed_at: Option<Timestamp>`: the trait reads them from the model. Without them the provider refuses to boot (and the two-factor actions fail), since Fortify couldn't see the secret and would never ask for a code.
 
 Register the provider in `src/app.rs`, with your [actions](#actions) and views, and mark Fortify's pages for Laravel's authentication (so `Authenticate` sends guests to Fortify's login page and reset emails link to Fortify's reset page):
 
