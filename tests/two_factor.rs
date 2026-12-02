@@ -6,7 +6,9 @@ use laravel_fortify::events::{
     RecoveryCodeReplaced, TwoFactorAuthenticationChallenged, TwoFactorAuthenticationDisabled,
     TwoFactorAuthenticationEnabled,
 };
-use laravel_fortify::{Feature, FortifyConfig, TwoFactorAuthenticatable, TwoFactorOptions};
+use laravel_fortify::{
+    Feature, Fortify, FortifyConfig, TwoFactorAuthenticatable, TwoFactorAuthenticationProvider, TwoFactorOptions,
+};
 
 #[laravel::test(app = common::create)]
 async fn two_factor_authentication_can_be_enabled_and_disabled(app: Application) -> laravel::Result<()> {
@@ -172,6 +174,29 @@ async fn codes_cannot_be_reused(app: Application) -> laravel::Result<()> {
     let mut user = create_user("taylor@laravel.com").await?;
     laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
     let code = current_code(&user).await?;
+
+    for expected in [204, 422] {
+        let login = app
+            .post("/login")
+            .json(serde_json::json!({ "email": "taylor@laravel.com", "password": "secret" }))
+            .await;
+        app.post("/two-factor-challenge")
+            .with_cookies_from(&login)
+            .json(serde_json::json!({ "code": code }))
+            .await
+            .assert_status(expected);
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn codes_from_the_next_step_cannot_be_reused(app: Application) -> laravel::Result<()> {
+    let mut user = create_user("taylor@laravel.com").await?;
+    laravel_fortify::actions::enable_two_factor_authentication(&mut user, false).await?;
+    let secret = Fortify::decrypt(user.two_factor_secret().as_deref().expect("a secret")).await?;
+    let code = TwoFactorAuthenticationProvider::code_at(&secret, TwoFactorAuthenticationProvider::timestamp() + 1)
+        .expect("a code");
 
     for expected in [204, 422] {
         let login = app

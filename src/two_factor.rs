@@ -181,7 +181,8 @@ impl RecoveryCode {
 /// digits, and 30-second steps, as Google Authenticator and PHP's `pragmarx/google2fa` use them:
 /// `Laravel\Fortify\TwoFactorAuthenticationProvider`.
 ///
-/// `verify` remembers each accepted code in the cache, so a code works once.
+/// `verify` remembers the step of each accepted code in the cache, so a code works once, even when
+/// it matched a step ahead of the server's clock or two requests send it at the same time.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TwoFactorAuthenticationProvider;
 
@@ -264,8 +265,11 @@ impl contracts::TwoFactorAuthenticationProvider for TwoFactorAuthenticationProvi
                 return Ok(false);
             };
 
-            let remembered = if old.is_none() { timestamp } else { counter };
-            laravel::cache::put(&key, remembered, Duration::from_secs(window.max(1) * 60)).await?;
+            let ttl = Duration::from_secs(window.max(1) * 60);
+            if !laravel::cache::add(&format!("{key}.{counter}"), true, ttl).await? {
+                return Ok(false);
+            }
+            laravel::cache::put(&key, counter, ttl).await?;
 
             Ok(true)
         })
