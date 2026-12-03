@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+- Security: two requests sending the same valid code at the same moment could both be accepted, because the default two-factor provider read the last used step and wrote the new one as separate cache operations. Each code and step is now claimed with the cache's atomic `add` first, so only one request wins on a shared store such as Redis.
+
 ## 0.2.2 — 2026-12-02
 
 - Security: the two-factor challenge (`POST /two-factor-challenge`) had no rate limit unless `fortify.limiters.two_factor` named one, and `fortify:install` registers the `two-factor` limiter without setting that entry, so codes could be guessed without limit once the password was known (also reported by @MElkmeshi in #4). Without a configured limiter the challenge now allows five attempts a minute for the user being challenged, the limit of the `two-factor` limiter in Fortify's published service provider. A configured limiter is used as before.

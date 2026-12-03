@@ -365,3 +365,76 @@ async fn a_code_of_the_next_step_works_once(_app: Application) -> laravel::Resul
 
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn a_code_sent_by_two_requests_at_once_works_once(app: Application) -> laravel::Result<()> {
+    use laravel_fortify::contracts::TwoFactorAuthenticationProvider as _;
+
+    let cache = app.resolve::<laravel::cache::CacheManager>().await;
+    cache.add_store(cache.default_store_name().to_owned(), RoundTripStore::default());
+
+    let secret = laravel_fortify::TwoFactorAuthenticationProvider::new().generate_secret_key(16);
+    let code = laravel_fortify::TwoFactorAuthenticationProvider::code_at(
+        &secret,
+        laravel_fortify::TwoFactorAuthenticationProvider::timestamp(),
+    )
+    .expect("a code");
+    let provider = laravel_fortify::TwoFactorAuthenticationProvider::new();
+
+    let (first, second) = laravel::task::join!(provider.verify(&secret, &code), provider.verify(&secret, &code));
+
+    assert_eq!([first?, second?].into_iter().filter(|accepted| *accepted).count(), 1);
+
+    Ok(())
+}
+
+/// A memory store that waits a turn before each operation, as a store across the network does, so
+/// two requests can interleave between reading and writing a key.
+#[derive(Debug, Clone, Default)]
+struct RoundTripStore(laravel::cache::MemoryStore);
+
+impl laravel::cache::Store for RoundTripStore {
+    async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        round_trip().await;
+        self.0.get(key).await
+    }
+
+    async fn put(&self, key: &str, value: String, ttl: std::time::Duration) -> laravel::Result<()> {
+        round_trip().await;
+        self.0.put(key, value, ttl).await
+    }
+
+    async fn add(&self, key: &str, value: String, ttl: std::time::Duration) -> laravel::Result<bool> {
+        round_trip().await;
+        self.0.add(key, value, ttl).await
+    }
+
+    async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        round_trip().await;
+        self.0.increment(key, by).await
+    }
+
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        round_trip().await;
+        self.0.forget(key).await
+    }
+
+    async fn flush(&self) -> laravel::Result<()> {
+        round_trip().await;
+        self.0.flush().await
+    }
+}
+
+async fn round_trip() {
+    let mut waited = false;
+    std::future::poll_fn(|context| {
+        if waited {
+            std::task::Poll::Ready(())
+        } else {
+            waited = true;
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
