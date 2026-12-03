@@ -4,7 +4,9 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
-- Security: two requests sending the same valid code at the same moment could both be accepted, because the default two-factor provider read the last used step and wrote the new one as separate cache operations. Each code and step is now claimed with the cache's atomic `add` first, so only one request wins on a shared store such as Redis.
+## 0.2.3 — 2026-12-03
+
+- Security: two requests sending the same valid code at the same moment could both be accepted, because the default two-factor provider read the last used step and wrote the new one as separate cache operations. Each code and step is now claimed with the cache's atomic `add` first, so only one request wins on a shared store such as Redis (thanks @MElkmeshi, #6).
 
 ## 0.2.2 — 2026-12-02
 
